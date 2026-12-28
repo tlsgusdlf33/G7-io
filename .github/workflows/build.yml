@@ -1,0 +1,74 @@
+name: Build 앱스타터킷
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch private source
+        uses: actions/checkout@v4
+        with:
+          repository: tlsgusdlf33/G7
+          token: ${{ secrets.G7_TOKEN }}
+          path: src
+      - name: Security check (no secret files)
+        run: |
+          if find src -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*password*' -o -name '*.pem' -o -name '*.p12' \) | grep .; then
+            echo "Secret-bearing file found in source"; exit 1
+          fi
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build web assets and run execution tests
+        working-directory: src
+        run: |
+          python3 tools/build_web.py g7
+          node tools/test_app.js g7
+      - name: Generate signing key in build
+        run: |
+          KS_PASS=$(openssl rand -hex 16)
+          echo "::add-mask::$KS_PASS"
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/upload.jks" -alias upload \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KS_PASS" -keypass "$KS_PASS" \
+            -dname "CN=앱스타터킷, O=마카롱, C=KR"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=upload" >> "$GITHUB_ENV"
+      - name: Build APK and AAB
+        working-directory: src/android/g7
+        run: gradle --no-daemon assembleRelease bundleRelease
+      - name: Collect deliverables
+        run: |
+          mkdir -p out
+          cp src/android/g7/app/build/outputs/apk/release/app-release.apk out/G7-app-1.0.0.apk
+          cp src/android/g7/app/build/outputs/bundle/release/app-release.aab out/G7-app-1.0.0.aab
+          (cd src/g7/prototype && zip -r "$GITHUB_WORKSPACE/out/G7-prototype.zip" .)
+          ls -lh out
+      - name: Publish latest-only release to private repo and clean public traces
+        env:
+          GH_TOKEN: ${{ secrets.G7_TOKEN }}
+        run: |
+          for tag in $(gh release list --repo tlsgusdlf33/G7 --limit 100 --json tagName -q '.[].tagName'); do
+            gh release delete "$tag" --repo tlsgusdlf33/G7 --yes --cleanup-tag || true
+          done
+          gh release create latest --repo tlsgusdlf33/G7 \
+            --title "앱스타터킷 1.0.0" \
+            --notes "앱스타터킷 - 개발자 도구모음 / com.makaron.g7dev / AdMob 배너·네이티브·앱 오프닝 적용. 빌드 내 생성 서명 키 사용." \
+            out/G7-app-1.0.0.apk out/G7-app-1.0.0.aab out/G7-prototype.zip
+          export GH_TOKEN="${{ github.token }}"
+          gh api "repos/${{ github.repository }}/actions/artifacts" --jq '.artifacts[].id' | while read id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done
+          gh api "repos/${{ github.repository }}/actions/runs?per_page=100" --jq ".workflow_runs[] | select(.id != ${{ github.run_id }}) | .id" | while read id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+          done
