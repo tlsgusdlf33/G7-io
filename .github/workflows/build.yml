@@ -54,6 +54,20 @@ jobs:
           cp src/android/g7/app/build/outputs/bundle/release/app-release.aab out/G7-app-1.0.0.aab
           (cd src/g7/prototype && zip -r "$GITHUB_WORKSPACE/out/G7-prototype.zip" .)
           ls -lh out
+      - name: Send AAB chunks to private repo
+        env:
+          GH_TOKEN: ${{ secrets.G7_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/tlsgusdlf33/G7.git" priv
+          mkdir -p priv/build-output
+          rm -f priv/build-output/*
+          base64 -w0 out/G7-app-1.0.0.aab | split -b 400000 - priv/build-output/aab.b64.
+          cd priv
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add build-output
+          git commit -m "빌드 산출물 전달"
+          git push
       - name: Publish latest-only release to private repo and clean public traces
         env:
           GH_TOKEN: ${{ secrets.G7_TOKEN }}
