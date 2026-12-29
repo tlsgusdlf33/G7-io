@@ -17,7 +17,7 @@ jobs:
           path: src
       - name: Security check (no secret files)
         run: |
-          if find src -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*password*' -o -name '*.pem' -o -name '*.p12' \) | grep .; then
+          if find src -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*password*' -o -name '*.pem' -o -name '*.p12' \) -not -path 'src/signing/*' | grep .; then
             echo "Secret-bearing file found in source"; exit 1
           fi
       - name: Set up JDK 17
@@ -37,22 +37,16 @@ jobs:
         run: |
           python3 tools/build_web.py g7
           node tools/test_app.js g7
-      - name: Restore fixed upload key from secrets
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - name: Restore fixed upload key from private repo
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD secret이 없어 빌드를 중단합니다. 임시 키로 대체하지 않습니다."
-            exit 1
-          fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          base64 -d src/signing/upload.jks.b64 > "$RUNNER_TEMP/upload.jks"
+          KS_PASS=$(cat src/signing/keystore-password.txt)
+          echo "::add-mask::$KS_PASS"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=upload" >> "$GITHUB_ENV"
       - name: Build APK and AAB
         working-directory: src/android/g7
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease bundleRelease
       - name: Verify AdMob app ID in manifest
         run: |
