@@ -1,4 +1,5 @@
 name: Build 앱스타터킷
+# 주간 점검: 2026-12-29 (60일 무커밋 예약 실행 꺼짐 방지, 매주 날짜 갱신)
 on:
   workflow_dispatch:
 permissions:
@@ -24,6 +25,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install Android platform 36 (runner SDK)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" > /dev/null || yes | sdkmanager "platforms;android-36"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -50,6 +54,11 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease bundleRelease
+      - name: Verify AdMob app ID in manifest
+        run: |
+          grep -q 'com.google.android.gms.ads.APPLICATION_ID' src/android/g7/app/src/main/AndroidManifest.xml
+          grep -q 'ca-app-pub-2585881738799653~9753405236' src/android/g7/app/src/main/AndroidManifest.xml
+          echo "AdMob APPLICATION_ID manifest 확인 완료"
       - name: Collect deliverables
         run: |
           mkdir -p out
